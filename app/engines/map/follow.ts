@@ -47,27 +47,26 @@ export const QUIZ_COMFORT_MARGIN = 0.1;
 export const QUIZ_VISIBLE_MARGIN = 0.02;
 export const QUIZ_FRAME_PADDING = 1 - 2 * QUIZ_COMFORT_MARGIN;
 
-export const NARROW_MAX_ZOOM_FACTOR = 7;
-export const NARROW_NO_SHAPE_ZOOM_FACTOR = 7;
+/**
+ * How close a new question is framed, by one formula for every screen: the country's longer side
+ * should take `*_TARGET_SHARE` of the visible area's shorter side. The camera goes `TARGET_PULL`
+ * of the way there (log scale, from the home zoom: the smaller the country the closer, but it
+ * keeps its neighbours around it) and never past `*_MAX_ZOOM_FACTOR` x home.
+ */
+export const TARGET_PULL = 0.65;
+/** A camera already this close (share of the framing zoom) is left alone: no twitching. */
+export const TARGET_TOLERANCE = 0.85;
+export const NARROW_TARGET_SHARE = 0.32;
+export const NARROW_MAX_ZOOM_FACTOR = 14;
+export const NARROW_NO_SHAPE_ZOOM_FACTOR = 10;
 /** Phone: the whole country stays this far (px) inside the visible strip (6% of its shorter
  *  side, clamped). The biggest countries (Russia, Canada, ...) zoom out until they fit with it. */
 export const NARROW_EDGE_MARGIN_MIN_PX = 20;
 export const NARROW_EDGE_MARGIN_MAX_PX = 32;
 export const NARROW_EDGE_MARGIN_SHARE = 0.06;
-/** Mid-sized countries are brought up to this width, but by at most this multiple of home zoom. */
-export const NARROW_COMFORT_WIDTH_PX = 50;
-/** Exponent of that pull: 1 = straight to the comfort width, 0 = none. */
-const COMFORT_PULL = 0.5;
-export const NARROW_COMFORT_MAX_FACTOR = 4;
-/** Desktop: the camera moves little. It never zooms out to fit a country and counts a country as
- *  visible when its focus point is in view; it zooms in only for one too small to read, and never
- *  past this multiple of home zoom (a micro-state is a small patch of map, not a close-up). */
-/** Phone: zoom in only this share (log scale) of the way to the legible size. */
-export const NARROW_ZOOM_IN_PULL = 0.5;
-export const DESKTOP_MAX_ZOOM_FACTOR = 3;
-export const DESKTOP_NO_SHAPE_ZOOM_FACTOR = 3;
-/** Desktop zooms in only this share (log scale) of the way to the legible size. */
-export const DESKTOP_ZOOM_IN_PULL = 0.6;
+export const DESKTOP_TARGET_SHARE = 0.25;
+export const DESKTOP_MAX_ZOOM_FACTOR = 12;
+export const DESKTOP_NO_SHAPE_ZOOM_FACTOR = 10;
 /** Desktop: the whole country stays this far (px) inside the visible area: 2rem, growing with
  *  the screen (4% of its shorter side) to 3rem. A country that cannot fit with it is zoomed out
  *  the minimum needed. */
@@ -91,16 +90,13 @@ export interface FollowOptions {
   /** Share of the visible area a zoomed-out-to-fit target may take; default QUIZ_FRAME_PADDING. Above 1 the
    *  biggest countries may overflow the strip a little instead of shrinking to fit it. */
   framePadding?: number;
-  /** A target narrower than this (px) is pulled toward it — by no more than `comfortMaxZoom`. */
-  comfortWidthPx?: number;
-  comfortMaxZoom?: number;
   /** Min and max (px) of the margin the whole box keeps from the visible area's edge. */
   edgeMarginPx?: [number, number];
   /** Share of the visible area's shorter side the margin starts from (clamped to `edgeMarginPx`). */
   edgeMarginShare?: number;
-  /** Share (0..1] of the way, in log zoom, to the zoom that makes a too-small target legible.
-   *  1 or omitted = all the way; less leaves a small country smaller but the camera calmer. */
-  zoomInPull?: number;
+  /** Share of the visible area's shorter side the target's longer side is framed toward
+   *  (see TARGET_PULL). Omitted = only the legible minimum applies. */
+  targetShare?: number;
 }
 
 /** The follow options for a viewport: neighbourhood zoom for a shapeless country, and on a narrow
@@ -113,15 +109,13 @@ export function quizFollowOptions(viewport: Viewport): FollowOptions {
         maxZoom: home * NARROW_MAX_ZOOM_FACTOR,
         edgeMarginPx: [NARROW_EDGE_MARGIN_MIN_PX, NARROW_EDGE_MARGIN_MAX_PX],
         edgeMarginShare: NARROW_EDGE_MARGIN_SHARE,
-        comfortWidthPx: NARROW_COMFORT_WIDTH_PX,
-        comfortMaxZoom: home * NARROW_COMFORT_MAX_FACTOR,
-        zoomInPull: NARROW_ZOOM_IN_PULL,
+        targetShare: NARROW_TARGET_SHARE,
       }
     : {
         noShapeZoom: home * DESKTOP_NO_SHAPE_ZOOM_FACTOR,
         maxZoom: home * DESKTOP_MAX_ZOOM_FACTOR,
         edgeMarginPx: [DESKTOP_EDGE_MARGIN_MIN_PX, DESKTOP_EDGE_MARGIN_MAX_PX],
-        zoomInPull: DESKTOP_ZOOM_IN_PULL,
+        targetShare: DESKTOP_TARGET_SHARE,
       };
 }
 
@@ -169,25 +163,16 @@ export function cameraForTarget(
           h,
       );
     }
-    const legible = target.minWidthPx / w;
-    zoom = Math.max(
-      zoom,
-      options.zoomInPull && legible > zoom
-        ? zoom * (legible / zoom) ** options.zoomInPull
-        : legible,
-    );
-    if (options.comfortWidthPx && options.comfortMaxZoom) {
-      // a softened pull toward the comfort width: the smaller the country, the more, never all the way
-      const px = w * camera.zoom;
-      if (px < options.comfortWidthPx) {
-        zoom = Math.max(
-          zoom,
-          Math.min(
-            camera.zoom * (options.comfortWidthPx / px) ** COMFORT_PULL,
-            options.comfortMaxZoom,
-          ),
-        );
-      }
+    zoom = Math.max(zoom, target.minWidthPx / w);
+    if (options.targetShare) {
+      const home = homeZoom(viewport);
+      const ideal =
+        (options.targetShare * Math.min(visibleW, visibleH)) / Math.max(w, h);
+      const framed = Math.min(
+        home * Math.max(1, ideal / home) ** TARGET_PULL,
+        options.maxZoom ?? Infinity,
+      );
+      if (zoom < framed * TARGET_TOLERANCE) zoom = framed;
     }
   } else {
     zoom = Math.max(zoom, options.noShapeZoom);

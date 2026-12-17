@@ -212,3 +212,35 @@ describe('narrow (phone) viewport', () => {
     expect(desk.edgeMarginPx).toEqual([40, 60]);
   });
 });
+
+describe('framing by screen size', () => {
+  // Bulgaria-sized: ~6.3 degrees wide
+  const target: FollowTarget = { box: { x0: 0.562, x1: 0.5795, y0: 0.365, y1: 0.375 }, focus: { x: 0.57075, y: 0.37 }, fit: true, marginPx: 12, minWidthPx: QUIZ_MIN_TARGET_PX };
+  const screens = [
+    { width: 390, height: 560 }, { width: 1000, height: 800 }, { width: 1440, height: 900 }, { width: 2200, height: 1300 }
+  ];
+  const at = (v: { width: number; height: number }, zoom: number) =>
+    cameraForTarget({ x: 0.5, y: 0.46, zoom }, v, NO_INSETS, target, quizFollowOptions(v));
+
+  it('zooms a mid-small country in from the overview, on every screen', () => {
+    for (const v of screens) {
+      const next = at(v, homeZoom(v))!;
+      expect(next.zoom / homeZoom(v), `${v.width}`).toBeGreaterThan(3);
+      expect(next.zoom, `${v.width}`).toBeLessThanOrEqual(quizFollowOptions(v).maxZoom!);
+    }
+  });
+
+  it('is stable: asked again from its own answer, it does not move', () => {
+    for (const v of screens) {
+      const next = at(v, homeZoom(v))!;
+      expect(cameraForTarget(next, v, NO_INSETS, target, quizFollowOptions(v))).toBeNull();
+    }
+  });
+
+  it('leaves a big country close to the overview', () => {
+    const v = screens[2];
+    const big: FollowTarget = { ...target, box: { x0: 0.3, x1: 0.45, y0: 0.5, y1: 0.63 }, focus: { x: 0.375, y: 0.565 } };
+    const next = cameraForTarget({ x: 0.375, y: 0.565, zoom: homeZoom(v) }, v, NO_INSETS, big, quizFollowOptions(v));
+    expect((next?.zoom ?? homeZoom(v)) / homeZoom(v)).toBeLessThan(1.6);
+  });
+});
